@@ -8,7 +8,9 @@ Tiếng Việt: `_MetaParser` đọc og:/twitter: meta (trong ~2MB head),
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 from collections.abc import Iterable
 from html.parser import HTMLParser
 
@@ -34,6 +36,44 @@ class _MetaParser(HTMLParser):
         content = values.get("content")
         if key and content:
             self.meta[key.lower()] = content
+
+
+_PLAYER_RESPONSE_RE = re.compile(r"ytInitialPlayerResponse\s*=\s*(\{.*?\});", re.S)
+_PROMO_RE = re.compile(r"coupon|sponsor|promo|discount|\$|https?://", re.I)
+
+
+def youtube_description(html: str) -> str | None:
+    """YouTube og:description bắt đầu bằng quảng cáo; lấy shortDescription sạch hơn."""
+    match = _PLAYER_RESPONSE_RE.search(html)
+    if match is None:
+        return None
+    try:
+        data = json.loads(match.group(1))
+    except (ValueError, TypeError):
+        return None
+    short = (data.get("videoDetails") or {}).get("shortDescription")
+    if not isinstance(short, str) or not short:
+        return None
+    blocks = [block.strip() for block in re.split(r"\n\s*\n", short) if block.strip()]
+    for block in blocks:
+        # Tiếng Việt: bỏ các đoạn mở đầu có link/coupon/sponsor.
+        # 日本語: 冒頭のクーポン・スポンサー+OURLの段落を除外する。
+        if _PROMO_RE.search(block):
+            continue
+        return re.sub(r"[ \t]+", " ", block).replace("\n", " ")[:2000]
+    return None
+
+
+def is_direct_video(item: str | None, meta: dict[str, str]) -> bool:
+    """YouTube og:video là trang embed text/html, không phải file media trực tiếp."""
+    if not item:
+        return False
+    if (meta.get("og:video:type") or "").lower() in {"text/html", "application/x-shockwave-flash"}:
+        return False
+    try:
+        return "/embed/" not in URL(str(item)).path
+    except ValueError:
+        return False
 
 
 class MetaAdapter:
@@ -65,10 +105,20 @@ class MetaAdapter:
         title = meta.get("og:title") or meta.get("twitter:title") or ""
         author = meta.get("og:site_name") or meta.get("author") or ""
         context = meta.get("og:description") or ""
+        if registrable(host) == "youtube.com":
+            # Tiếng Việt: og:description YouTube là sponsor; ưu tiên shortDescription.
+            # 日本語: og:description は広告なので shortDescription を優先する。
+            clean = youtube_description(html)
+            if clean:
+                context = clean
         videos = [
-            meta.get("og:video:secure_url"),
-            meta.get("og:video"),
-            meta.get("twitter:player"),
+            item
+            for item in (
+                meta.get("og:video:secure_url"),
+                meta.get("og:video"),
+                meta.get("twitter:player"),
+            )
+            if is_direct_video(item, meta)
         ]
         images = [meta.get("og:image"), meta.get("twitter:image")]
         candidates = videos + images

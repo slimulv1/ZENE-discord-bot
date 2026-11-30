@@ -634,5 +634,42 @@ class ViewTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(components[0]["components"]), 10)
 
 
+class YouTubeEmbedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sponsor_skipped_and_embed_video_not_media(self) -> None:
+        html = (
+            '<meta property="og:title" content="My favourite graphics card mod">'
+            '<meta property="og:description" content="Get Your $30 Coupon! https://jlcpcb.com/">'
+            '<meta property="og:image" content="https://i.ytimg.com/vi/abc/maxresdefault.jpg">'
+            '<meta property="og:video:secure_url" content="https://www.youtube.com/embed/abc">'
+            '<meta property="og:video:type" content="text/html">'
+            '<meta name="twitter:image" content="https://i.ytimg.com/vi/abc/maxresdefault.jpg">'
+            "<script>var ytInitialPlayerResponse = "
+            + json.dumps(
+                {
+                    "videoDetails": {
+                        "shortDescription": (
+                            "Get Your $30 Coupon! https://jlcpcb.com/6-layer-pcb\n\n"
+                            "My small form factor PC was in desperate need of a rebuild."
+                        )
+                    }
+                }
+            )
+            + ";</script>"
+        )
+        with patch("zene_core.embedfix.adapters.fetch_text", new=AsyncMock(return_value=html)):
+            from zene_core.embedfix.adapters import MetaAdapter
+
+            result = await MetaAdapter().probe(
+                "https://www.youtube.com/watch?v=abc", ("youtube.com",), 10.0
+            )
+        self.assertEqual(result.kind, "image")
+        self.assertEqual(result.media_urls, ("https://i.ytimg.com/vi/abc/maxresdefault.jpg",))
+        self.assertNotIn("Coupon", result.context)
+        self.assertIn("My small form factor PC", result.context)
+        view = build_view(result)
+        # Tiếng Việt: 2 top-level = container (1 ảnh) + CTA row; không có khung rỗng.
+        self.assertEqual(len(view.to_components()), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

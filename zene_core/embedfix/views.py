@@ -135,7 +135,10 @@ def build_view(
             container.add_item(discord.ui.TextDisplay("\n".join(parts)[:MAX_TEXT]))
 
         gallery = discord.ui.MediaGallery()
-        for url in result.media_urls[:MAX_ITEMS]:
+        # Tiếng Việt: video chỉ dùng 1 media; thumbnail og:image đi kèm tạo khung rỗng.
+        # 日本語: 動画は1メディアのみ。og:image を混ぜると空枠ができる。
+        shown = result.media_urls[:1] if result.kind == "video" else result.media_urls[:MAX_ITEMS]
+        for url in shown:
             gallery.add_item(media=url, spoiler=spoiler)
         container.add_item(gallery)
         view.add_item(container)
