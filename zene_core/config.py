@@ -270,7 +270,7 @@ class Config:
             media_spoiler_default_channels=frozenset(
                 int(value)
                 for value in _env_csv(env, "ZENE_MEDIA_SPOILER_DEFAULT_CHANNELS")
-                if value.isdigit()
+                if value.isdecimal()
             ),
             media_use_ytdlp=_env_bool(env, "ZENE_MEDIA_USE_YTDLP", False),
             media_lang=_clean(env.get("ZENE_MEDIA_LANG")) or "vi",

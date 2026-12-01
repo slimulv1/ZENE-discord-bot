@@ -336,15 +336,21 @@ async def search_code(code: str, limit: int = 3) -> list[dict]:
     return []
 
 
+_IDOL_MISS: object = object()
+
+
 async def search_idol(name: str, limit: int = 5) -> dict | None:
     query = _norm(name)
     key = ("idol", query, limit)
     cached = _LOOKUP_CACHE.get(key)
+    if cached is _IDOL_MISS:
+        return None
     if cached is not None:
         return cached
     tags_url = f"{BASE}/tags?{urlencode({'search': query, 'per_page': 10})}"
     tags = await fetch_json(tags_url, name="avwiki")
     if not isinstance(tags, list) or not tags:
+        _LOOKUP_CACHE[key] = _IDOL_MISS
         return None
     tag = _best_tag(tags, name)
     posts_url = f"{BASE}/posts?{urlencode({'tags': tag['id'], 'per_page': limit})}"

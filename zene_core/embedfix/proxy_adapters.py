@@ -26,8 +26,14 @@ from .models import ProbeResult
 log = logging.getLogger(__name__)
 
 # Short-lived negative cache: a dead shortcode should not cost 5s on every resend.
-# TTL tunable via ZENE_MEDIA_NEG_CACHE_TTL (default 300s).
-_NEG_CACHE_TTL = max(60, int(os.environ.get("ZENE_MEDIA_NEG_CACHE_TTL", "300")))
+# TTL tunable via ZENE_MEDIA_NEG_CACHE_TTL (default 300s, min 60, invalid → 300).
+def _neg_cache_ttl() -> int:
+    try:
+        return max(60, int(os.environ.get("ZENE_MEDIA_NEG_CACHE_TTL", "300")))
+    except (TypeError, ValueError):
+        return 300
+
+_NEG_CACHE_TTL = _neg_cache_ttl()
 _IFX_MISS_CACHE: TTLCache = TTLCache(maxsize=256, ttl=_NEG_CACHE_TTL)
 _TIKTOK_MISS_CACHE: TTLCache = TTLCache(maxsize=256, ttl=_NEG_CACHE_TTL)
 
