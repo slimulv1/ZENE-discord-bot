@@ -90,7 +90,7 @@ def _tag_aliases(tag: dict) -> set[str]:
 def _best_tag(tags: list, query: str) -> dict:
     q = _norm(query)
     best, best_score = tags[0], -1
-    for idx, tag in enumerate(tags):
+    for tag in tags:
         aliases = _tag_aliases(tag)
         name = _norm(str(tag.get("name") or ""))
         score = (100 if q == name else 0)

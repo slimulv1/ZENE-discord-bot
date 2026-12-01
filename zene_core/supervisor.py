@@ -114,7 +114,8 @@ class Supervisor:
                 # 日本語: z/restart は全て再読み込み。re-exec で設定+コード再読込。
                 log.info("restart có chủ đích — re-exec process để nạp config + code mới")
                 argv = [sys.executable, *sys.argv]
-                os.execv(sys.executable, argv)
+                # S606: re-exec thủ ý `sys.executable` (không shell, không inject).
+                os.execv(sys.executable, argv)  # noqa: S606
 
             if not counted:
                 # connect() returning without an explicit stop is abnormal —
