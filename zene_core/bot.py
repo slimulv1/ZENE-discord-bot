@@ -108,9 +108,27 @@ class ZeneBot(commands.Bot):
             level = log.error if required else log.warning
             level("extension thất bại %s: %s", extension, exc)
 
+    def _resolve_extension(self, name: str) -> str:
+        """Tiếng Việt: 'embedfix' -> module đã load đúng; không bịa. 日本語: 短縮名を解決。"""
+        name = name.strip()
+        if name in self.extensions:
+            return name
+        for candidate in (
+            f"zene_core.cogs.{name}",
+            f"zene.{name}",
+            f"zene_core.{name}",
+            f"zene_core.cogs.{name.lower()}",
+            f"zene.{name.lower()}",
+            name.lower(),
+        ):
+            if candidate in self.extensions:
+                return candidate
+        raise ValueError(f"extension không tìm thấy đã load: {name!r}")
+
     async def reload_extension_safely(self, extension: str) -> tuple[bool, str]:
         try:
-            await self.reload_extension(extension)
+            resolved = self._resolve_extension(extension)
+            await self.reload_extension(resolved)
             self.failed_extensions.pop(extension, None)
             return True, f"Đã reload {extension}"
         except Exception as exc:  # noqa: BLE001 - surfaced to the operator

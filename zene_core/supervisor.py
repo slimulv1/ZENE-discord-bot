@@ -12,7 +12,9 @@ import contextlib
 import json
 import logging
 import math
+import os
 import random
+import sys
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -107,8 +109,12 @@ class Supervisor:
             if self.state.restart_requested:
                 self.state.restart_requested = False
                 failures = 0
-                log.info("restart có chủ đích — khởi tạo lại bot trong cùng process")
-                continue
+                # Tiếng Việt: `z/restart` nạp lại TẤT CẢ — re-exec process re-read
+                # config + re-import code (không cần reboot máy, không in-process).
+                # 日本語: z/restart は全て再読み込み。re-exec で設定+コード再読込。
+                log.info("restart có chủ đích — re-exec process để nạp config + code mới")
+                argv = [sys.executable, *sys.argv]
+                os.execv(sys.executable, argv)
 
             if not counted:
                 # connect() returning without an explicit stop is abnormal —

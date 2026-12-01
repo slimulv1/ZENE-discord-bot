@@ -217,6 +217,13 @@ class ConversationCog(commands.Cog):
         names = fresh_commands("assets") or list(self.bot.assets.command_names)
         await paginated_list(ctx, "📜 Danh sách lệnh asset", names)
 
+    @commands.hybrid_command(name="memes", description="Xem tất cả cụm meme (alias /list)")
+    @app_commands.checks.cooldown(1, 10)
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    async def memes(self, ctx: commands.Context) -> None:
+        names = fresh_commands()
+        await paginated_list(ctx, "🐾 Danh sách cụm meme", names)
+
     @commands.hybrid_command(name="list", description="Xem tất cả cụm meme")
     @app_commands.checks.cooldown(1, 10)
     @commands.cooldown(1, 10, commands.BucketType.user)

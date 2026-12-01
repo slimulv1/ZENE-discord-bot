@@ -63,6 +63,47 @@ def _dd(description: str, label: str) -> str:
     return _strip(match.group(1)) if match else ""
 
 
+def _norm(s: str) -> str:
+    """Tiếng Việt: chuẩn hóa tên để khớp JP + EN (bỏ ngoặc, hyphen, space). 日本語: 名前照合用正規化。"""
+    s = _strip(s or "").lower().replace("\u3000", " ")
+    s = re.sub(r"[（）()【】\[\]]", " ", s)
+    return re.sub(r"[\s\-‐-―_]+", " ", s).strip()
+
+
+def _tag_aliases(tag: dict) -> set[str]:
+    """JP + romaji + parens/brackets aliases + tag name."""
+    name = _norm(str(tag.get("name") or ""))
+    desc = str(tag.get("description") or "")
+    full = _strip(_dd(desc, "AV女優名"))
+    aliases = {name} if name else set()
+    m = re.search(r"[-–—]\s*([A-Za-z][A-Za-z\s'-]+?)\s*$", full)
+    if m:
+        aliases.add(_norm(m.group(1)))
+    for grp in re.findall(r"[（(【\[]([^）)】\]]+)[）)】\]]", full):
+        aliases.add(_norm(grp))
+    if full:
+        aliases.add(_norm(re.split(r"[（(【\-–—]", full)[0]))
+    aliases.discard("")
+    return aliases
+
+
+def _best_tag(tags: list, query: str) -> dict:
+    q = _norm(query)
+    best, best_score = tags[0], -1
+    for idx, tag in enumerate(tags):
+        aliases = _tag_aliases(tag)
+        name = _norm(str(tag.get("name") or ""))
+        score = (100 if q == name else 0)
+        for alias in aliases:
+            if q == alias:
+                score += 50
+            elif alias and (q in alias or alias in q):
+                score += 10
+        if score > best_score:
+            best, best_score = tag, score
+    return best
+
+
 def _clean_placeholder(value: str) -> str:
     """av-wiki uses '- - -' for 'not available' — show nothing instead."""
     value = value.strip()
@@ -296,15 +337,16 @@ async def search_code(code: str, limit: int = 3) -> list[dict]:
 
 
 async def search_idol(name: str, limit: int = 5) -> dict | None:
-    key = ("idol", name.strip(), limit)
+    query = _norm(name)
+    key = ("idol", query, limit)
     cached = _LOOKUP_CACHE.get(key)
     if cached is not None:
         return cached
-    tags_url = f"{BASE}/tags?{urlencode({'search': name.strip(), 'per_page': 10})}"
+    tags_url = f"{BASE}/tags?{urlencode({'search': query, 'per_page': 10})}"
     tags = await fetch_json(tags_url, name="avwiki")
     if not isinstance(tags, list) or not tags:
         return None
-    tag = tags[0]
+    tag = _best_tag(tags, name)
     posts_url = f"{BASE}/posts?{urlencode({'tags': tag['id'], 'per_page': limit})}"
     posts = await fetch_json(posts_url, name="avwiki")
     works = [parse_post(item) for item in posts] if isinstance(posts, list) else []

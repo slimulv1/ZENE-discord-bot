@@ -18,6 +18,7 @@ from io import BytesIO
 
 import discord
 from cachetools import TTLCache
+from discord import app_commands
 from discord.ext import commands
 
 from ..avwiki import looks_vietnamese, to_vietnamese
@@ -418,10 +419,13 @@ class EmbedFixCog(commands.Cog):
             await self._replace(ctx.message)
 
     def _nsfw_allowed(self, ctx: LinkContext, result: ProbeResult) -> bool:
-        if not self.cfg.nsfw_enabled:
+        # Tiếng Việt: NSFW đã tắt cho Instagram; Discord vẫn có thể đòi kênh age-restricted.
+        # 日本語: InstagramはNSFW判定を無効化（Discordのチャンネル規制は別）。
+        if not self.cfg.nsfw_enabled or "instagram.com" in (getattr(ctx, "canonical", "") or ""):
             return True
         sensitive = result.nsfw is True or (result.nsfw is None and self.cfg.media_strict_nsfw)
-        return not sensitive or bool(ctx.message.channel.is_nsfw())
+        message = getattr(ctx, "message", None)
+        return not sensitive or bool(message is not None and message.channel.is_nsfw())
 
     async def _get_webhook(self, channel) -> discord.Webhook:
         cached = self._webhooks.get(channel.id)
@@ -500,6 +504,159 @@ class EmbedFixCog(commands.Cog):
             return
         with contextlib.suppress(discord.HTTPException, discord.Forbidden):
             await message.delete()
+
+
+    async def _embed_one(self, ctx, raw: str, hosts: tuple[str, ...], label: str, *, native: bool = False) -> None:
+        """Tiếng Việt: dựng embed cho 1 link, chỉ cho hosts chỉ định; nsfw/spoiler giữ."""
+        if not self.cfg.media_links_enabled:
+            await ctx.send("Tính năng embed social chưa bật (ZENE_MEDIA_LINKS_ENABLED=true).")
+            return
+        raw = (raw or "").strip()
+        if not raw:
+            await ctx.send(f"Hãy cung cấp link {label}.")
+            return
+        try:
+            canonical = await canonicalize(raw, self.cfg.media_allowed_domains, timeout=self.cfg.media_timeout)
+        except ValueError as exc:
+            await ctx.send(f"Link không hợp lệ hoặc domain không được phép: {exc}")
+            return
+        if hosts and not any(canonical.startswith("https://" + h + "/") for h in hosts):
+            await ctx.send(f"Chỉ chấp nhận link {label}.")
+            return
+
+        with contextlib.suppress(discord.HTTPException):
+            await ctx.defer()
+
+        if native:
+            # Tiếng Việt: YouTube dùng native Discord embed player; không custom gallery.
+            # 日本語: YouTubeはDiscordネイティブプレーヤー。
+            await ctx.send(content=canonical)
+            self.bot.stats["embedfix_link_rewrite"] += 1
+            return
+
+        probe_ctx = LinkContext(message=getattr(ctx, "message", None), raw_url=raw, canonical=canonical)
+        result = await self._probe(probe_ctx)
+        if result is None or not result.has_media:
+            rewritten = rewrite_social_link(canonical)
+            if rewritten:
+                await ctx.send(content=rewritten)
+                self.bot.stats["embedfix_link_rewrite"] += 1
+                return
+            await ctx.send("Không lấy được media từ link này.")
+            self.bot.stats["embedfix_no_media"] += 1
+            return
+
+        sensitive = result.nsfw is True or (result.nsfw is None and self.cfg.media_strict_nsfw)
+        channel = getattr(ctx, "channel", None)
+        is_nsfw_channel = bool(channel is not None and channel.is_nsfw())
+        allowed = self._nsfw_allowed(probe_ctx, result)
+        if self.cfg.nsfw_enabled and sensitive and not is_nsfw_channel and not allowed:
+            await ctx.send("Nội dung nhạy cảm — chỉ hiển thị trong kênh age-restricted.")
+            return
+
+        spoiler = (
+            ctx.channel.id in self.cfg.media_spoiler_default_channels
+            if getattr(ctx, "channel", None) is not None
+            else False
+        )
+        view = build_view(
+            result, spoiler=spoiler, title=result.title, context=result.context, send_cta=self.cfg.media_cta
+        )
+        await ctx.send(view=view)
+        self.bot.stats["embedfix_ok"] += 1
+
+    @commands.hybrid_command(name="embed", description="Tạo embed media từ link social bất kỳ")
+    @app_commands.describe(link="Link X / Instagram / Facebook / TikTok / ...")
+    @app_commands.checks.cooldown(1, 3)
+    async def embed(self, ctx, link: str) -> None:
+        await self._embed_one(ctx, link, (), "social")
+
+    @commands.hybrid_command(name="x", description="Tạo embed link X (Twitter) ngay")
+    @app_commands.describe(link="Link X: https://x.com/.../status/...")
+    @app_commands.checks.cooldown(1, 3)
+    async def x(self, ctx, link: str) -> None:
+        await self._embed_one(ctx, link, ("x.com", "twitter.com"), "X")
+
+    @commands.hybrid_command(name="fb", description="Tạo embed link Facebook ngay")
+    @app_commands.describe(link="Link Facebook")
+    @app_commands.checks.cooldown(1, 3)
+    async def fb(self, ctx, link: str) -> None:
+        await self._embed_one(ctx, link, ("facebook.com", "fb.com"), "Facebook")
+
+    @commands.hybrid_command(name="tt", description="Tạo embed link TikTok ngay")
+    @app_commands.describe(link="Link TikTok")
+    @app_commands.checks.cooldown(1, 3)
+    async def tt(self, ctx, link: str) -> None:
+        await self._embed_one(ctx, link, ("tiktok.com",), "TikTok")
+
+    @commands.hybrid_command(name="youtube", description="Hiện video YouTube (native Discord player)")
+    @app_commands.describe(link="Link YouTube")
+    @app_commands.checks.cooldown(1, 3)
+    async def youtube(self, ctx, link: str) -> None:
+        await self._embed_one(ctx, link, ("youtube.com", "youtu.be"), "YouTube", native=True)
+
+    @commands.hybrid_command(
+        name="insta",
+        description="Tạo embed Instagram từ link (xử lý ngay, không cần chờ auto)",
+    )
+    @app_commands.describe(link="Link Instagram (post/reel/IGTV): https://www.instagram.com/...")
+    @app_commands.checks.cooldown(1, 3)
+    async def insta(self, ctx, link: str) -> None:
+        """/insta <link Instagram> → dựng embed media ngay."""
+        if not self.cfg.media_links_enabled:
+            await ctx.send("Tính năng embed social chưa bật (ZENE_MEDIA_LINKS_ENABLED=true).")
+            return
+        raw = (link or "").strip()
+        if not raw:
+            await ctx.send("Hãy cung cấp link Instagram. Ví dụ: `/insta https://www.instagram.com/p/...`")
+            return
+        try:
+            canonical = await canonicalize(
+                raw, self.cfg.media_allowed_domains, timeout=self.cfg.media_timeout
+            )
+        except ValueError as exc:
+            await ctx.send(f"Link không hợp lệ hoặc domain không được phép: {exc}")
+            return
+        if not canonical.startswith("https://instagram.com/"):
+            await ctx.send("Chỉ chấp nhận link Instagram (https://www.instagram.com/...).")
+            return
+
+        with contextlib.suppress(discord.HTTPException):
+            await ctx.defer()
+
+        probe_ctx = LinkContext(
+            message=getattr(ctx, "message", None),
+            raw_url=raw,
+            canonical=canonical,
+        )
+        result = await self._probe(probe_ctx)
+        if result is None or not result.has_media:
+            rewritten = rewrite_social_link(canonical)
+            if rewritten:
+                await ctx.send(content=rewritten)
+                self.bot.stats["embedfix_link_rewrite"] += 1
+                return
+            await ctx.send("Không lấy được media từ link này.")
+            self.bot.stats["embedfix_no_media"] += 1
+            return
+
+        # Tiếng Việt: /insta không lọc NSFW (đã tắt NSFW cho Instagram).
+        # 日本語: /insta はNSFW判定なし。
+
+        spoiler = (
+            ctx.channel.id in self.cfg.media_spoiler_default_channels
+            if getattr(ctx, "channel", None) is not None
+            else False
+        )
+        view = build_view(
+            result,
+            spoiler=spoiler,
+            title=result.title,
+            context=result.context,
+            send_cta=self.cfg.media_cta,
+        )
+        await ctx.send(view=view)
+        self.bot.stats["embedfix_ok"] += 1
 
 
 async def setup(bot) -> None:
